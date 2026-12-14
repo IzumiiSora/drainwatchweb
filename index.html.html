@@ -1,0 +1,483 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>DrainWatch - Bản đồ & Báo cáo</title>
+    <link
+      rel="stylesheet"
+      href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    />
+    <style>
+      body {
+        margin: 0;
+        font-family: system-ui, sans-serif;
+        display: grid;
+        grid-template-columns: 380px 1fr;
+        height: 100vh;
+      }
+      .panel {
+        padding: 16px;
+        border-right: 1px solid #e2e8f0;
+        overflow-y: auto;
+        background: #f8fafc;
+      }
+      #map {
+        width: 100%;
+        height: 100%;
+      }
+      h2 {
+        margin-top: 0;
+        margin-bottom: 4px;
+        color: #0f172a;
+      }
+      .card {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        margin-top: 12px;
+        background: #fff;
+        padding: 12px;
+        border-radius: 8px;
+        border: 1px solid #e2e8f0;
+      }
+      input,
+      textarea {
+        padding: 8px;
+        border: 1px solid #cbd5e1;
+        border-radius: 6px;
+        width: 100%;
+        box-sizing: border-box;
+        font-family: inherit;
+      }
+      button {
+        padding: 9px 12px;
+        cursor: pointer;
+        border-radius: 6px;
+        border: none;
+        background: #0284c7;
+        color: #fff;
+        font-weight: 600;
+        width: 100%;
+      }
+      button.secondary {
+        background: #fff;
+        border: 1px solid #cbd5e1;
+        color: #0f172a;
+      }
+      button:disabled {
+        opacity: 0.6;
+        cursor: not-allowed;
+      }
+      .row {
+        display: flex;
+        gap: 6px;
+      }
+      .info {
+        margin-top: 12px;
+        padding: 10px;
+        background: #fff;
+        border-radius: 8px;
+        border: 1px solid #e2e8f0;
+        font-size: 13px;
+        line-height: 1.5;
+      }
+    </style>
+  </head>
+  <body>
+    <aside class="panel">
+      <h2>DrainWatch</h2>
+      <p style="font-size: 13px; color: #475569; margin-top: 0">
+        Tâm: 20.9344444, 106.3132778 (Bán kính 1 km)
+      </p>
+
+      <!-- KHU VỰC TÀI KHOẢN -->
+      <div class="card" id="authBox">
+        <strong>Tài khoản (để đăng báo cáo):</strong>
+        <div id="authStatus" style="font-size: 13px; color: #475569">
+          Chưa đăng nhập
+        </div>
+        <div
+          id="authInputs"
+          style="display: flex; flex-direction: column; gap: 6px"
+        >
+          <input type="email" id="authEmail" placeholder="Email của bạn" />
+          <input
+            type="password"
+            id="authPassword"
+            placeholder="Mật khẩu (tối thiểu 6 ký tự)"
+          />
+          <div class="row">
+            <button type="button" id="btnLogin">Đăng nhập</button>
+            <button type="button" id="btnSignup" class="secondary">
+              Đăng ký
+            </button>
+          </div>
+        </div>
+        <button
+          type="button"
+          id="btnLogout"
+          class="secondary"
+          style="display: none"
+        >
+          Đăng xuất
+        </button>
+      </div>
+
+      <!-- FORM GỬI BÁO CÁO -->
+      <form class="card" id="reportForm">
+        <strong>Gửi báo cáo sự cố:</strong>
+        <input
+          type="text"
+          id="repTitle"
+          placeholder="Tiêu đề (ví dụ: Ngập úng, tắc cống...)"
+          required
+        />
+        <textarea
+          id="repDesc"
+          placeholder="Mô tả chi tiết..."
+          rows="3"
+          required
+        ></textarea>
+        <div>
+          <small>Tọa độ báo cáo (Click bản đồ để tự điền):</small>
+          <div class="row">
+            <input
+              type="number"
+              id="repLat"
+              step="any"
+              placeholder="Vĩ độ"
+              required
+            />
+            <input
+              type="number"
+              id="repLng"
+              step="any"
+              placeholder="Kinh độ"
+              required
+            />
+          </div>
+        </div>
+        <div>
+          <small>Hình ảnh minh chứng:</small>
+          <input type="file" id="repImage" accept="image/*" />
+        </div>
+        <button type="submit" id="submitBtn">Đăng báo cáo</button>
+      </form>
+
+      <!-- CHỈ ĐƯỜNG -->
+      <div class="card">
+        <strong>Chỉ đường cơ bản:</strong>
+        <button type="button" id="btnUseMyLoc" class="secondary">
+          Dùng vị trí GPS của tôi
+        </button>
+        <button type="button" id="btnClearRoute" class="secondary">
+          Xóa đường đi
+        </button>
+      </div>
+
+      <div class="info" id="routeInfo">
+        Click vào bản đồ để chọn điểm và tính đường đi. Các điểm báo cáo đã lưu
+        sẽ tự động hiển thị.
+      </div>
+    </aside>
+
+    <main id="map"></main>
+
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <script>
+      const SUPABASE_URL = "https://lbogqclhgkokiaepepep.supabase.co";
+      const SUPABASE_ANON_KEY =
+        "sb_publishable_cis9itkHdqI8yro4nhS6lA_GZSUoH_2";
+
+      const sbClient = window.supabase.createClient(
+        SUPABASE_URL,
+        SUPABASE_ANON_KEY,
+      );
+
+      const CENTER = [20.9344444, 106.3132778];
+      let startPoint = CENTER;
+      let destMarker = null;
+      let routeLine = null;
+      const reportMarkersLayer = L.layerGroup();
+
+      // 1. Hai lớp bản đồ nền
+      const streetLayer = L.tileLayer(
+        "https://tile.openstreetmap.de/{z}/{x}/{y}.png",
+        {
+          maxZoom: 19,
+          attribution: "&copy; OpenStreetMap contributors",
+        },
+      );
+
+      const satelliteLayer = L.tileLayer(
+        "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+        {
+          maxZoom: 19,
+          attribution: "Tiles &copy; Esri",
+        },
+      );
+
+      // 2. Khởi tạo bản đồ
+      const map = L.map("map", {
+        center: CENTER,
+        zoom: 15,
+        layers: [streetLayer, reportMarkersLayer],
+      });
+
+      // 3. Bộ chuyển lớp bản đồ ở góc trên bên phải
+      L.control
+        .layers(
+          { "Bản đồ đường": streetLayer, "Ảnh vệ tinh": satelliteLayer },
+          { "Điểm báo cáo": reportMarkersLayer },
+          { position: "topright" },
+        )
+        .addTo(map);
+
+      // 4. Vòng tròn bán kính 1 km quanh điểm tâm
+      const radius1km = L.circle(CENTER, {
+        radius: 1000,
+        color: "#0284c7",
+        weight: 2,
+        fillColor: "#0284c7",
+        fillOpacity: 0.12,
+      }).addTo(map);
+
+      const startMarker = L.marker(startPoint)
+        .addTo(map)
+        .bindPopup("Điểm xuất phát")
+        .openPopup();
+
+      // 5. Quản lý trạng thái đăng nhập
+      async function refreshAuthUI() {
+        const {
+          data: { session },
+        } = await sbClient.auth.getSession();
+        const statusEl = document.getElementById("authStatus");
+        const inputsEl = document.getElementById("authInputs");
+        const logoutBtn = document.getElementById("btnLogout");
+        if (session) {
+          statusEl.innerText = "Đang đăng nhập: " + session.user.email;
+          inputsEl.style.display = "none";
+          logoutBtn.style.display = "block";
+        } else {
+          statusEl.innerText = "Chưa đăng nhập";
+          inputsEl.style.display = "flex";
+          logoutBtn.style.display = "none";
+        }
+      }
+
+      document
+        .getElementById("btnSignup")
+        .addEventListener("click", async () => {
+          const email = document.getElementById("authEmail").value.trim();
+          const password = document.getElementById("authPassword").value;
+          if (!email || !password)
+            return alert("Nhập đủ email và mật khẩu nhé.");
+          const { error } = await sbClient.auth.signUp({ email, password });
+          if (error) return alert("Lỗi đăng ký: " + error.message);
+          alert(
+            "Đăng ký thành công! Nếu Supabase bật xác nhận email thì kiểm tra hộp thư, còn không thì bạn có thể đăng nhập ngay.",
+          );
+          refreshAuthUI();
+        });
+
+      document
+        .getElementById("btnLogin")
+        .addEventListener("click", async () => {
+          const email = document.getElementById("authEmail").value.trim();
+          const password = document.getElementById("authPassword").value;
+          if (!email || !password)
+            return alert("Nhập đủ email và mật khẩu nhé.");
+          const { error } = await sbClient.auth.signInWithPassword({
+            email,
+            password,
+          });
+          if (error) return alert("Lỗi đăng nhập: " + error.message);
+          refreshAuthUI();
+        });
+
+      document
+        .getElementById("btnLogout")
+        .addEventListener("click", async () => {
+          await sbClient.auth.signOut();
+          refreshAuthUI();
+        });
+
+      // 6. Click bản đồ để điền tọa độ và tính đường đi OSRM
+      map.on("click", async (e) => {
+        document.getElementById("repLat").value = e.latlng.lat.toFixed(6);
+        document.getElementById("repLng").value = e.latlng.lng.toFixed(6);
+
+        const dest = [e.latlng.lat, e.latlng.lng];
+        if (destMarker) map.removeLayer(destMarker);
+        destMarker = L.marker(dest)
+          .addTo(map)
+          .bindPopup("Điểm đã chọn")
+          .openPopup();
+
+        const url = `https://router.project-osrm.org/route/v1/driving/${startPoint[1]},${startPoint[0]};${dest[1]},${dest[0]}?overview=full&geometries=geojson`;
+        document.getElementById("routeInfo").innerText =
+          "Đang tính đường đi...";
+
+        try {
+          const res = await fetch(url);
+          const data = await res.json();
+          if (data.routes && data.routes.length) {
+            const route = data.routes[0];
+            const coords = route.geometry.coordinates.map(([lng, lat]) => [
+              lat,
+              lng,
+            ]);
+            if (routeLine) map.removeLayer(routeLine);
+            routeLine = L.polyline(coords, {
+              color: "#0284c7",
+              weight: 5,
+            }).addTo(map);
+
+            const km = (route.distance / 1000).toFixed(2);
+            const mins = Math.ceil(route.duration / 60);
+            document.getElementById("routeInfo").innerHTML =
+              `<strong>Quãng đường:</strong> ${km} km<br><strong>Thời gian ước tính:</strong> ~${mins} phút`;
+          } else {
+            document.getElementById("routeInfo").innerText =
+              "Không tìm thấy tuyến đường phù hợp.";
+          }
+        } catch (err) {
+          document.getElementById("routeInfo").innerText =
+            "Không thể tải dữ liệu chỉ đường.";
+        }
+      });
+
+      // 7. Tải danh sách báo cáo từ Supabase lên bản đồ
+      async function loadReports() {
+        const { data, error } = await sbClient.from("reports").select("*");
+        if (error) {
+          console.error("Lỗi tải báo cáo:", error.message);
+          return;
+        }
+
+        reportMarkersLayer.clearLayers();
+        data.forEach((item) => {
+          if (item.latitude && item.longitude) {
+            const popupContent = `
+            <b>${item.title}</b><br>
+            ${item.description}
+            ${item.image_url ? `<br><img src="${item.image_url}" style="width:160px;margin-top:6px;border-radius:4px;" alt="Ảnh sự cố">` : ""}
+          `;
+            L.marker([item.latitude, item.longitude])
+              .addTo(reportMarkersLayer)
+              .bindPopup(popupContent);
+          }
+        });
+      }
+
+      // 8. Gửi báo cáo + upload ảnh lên Supabase
+      document
+        .getElementById("reportForm")
+        .addEventListener("submit", async (e) => {
+          e.preventDefault();
+
+          const {
+            data: { session },
+          } = await sbClient.auth.getSession();
+          if (!session) {
+            alert("Bạn cần đăng nhập ở khung bên trên trước khi gửi báo cáo!");
+            return;
+          }
+
+          const btn = document.getElementById("submitBtn");
+          btn.disabled = true;
+          btn.innerText = "Đang gửi...";
+
+          const title = document.getElementById("repTitle").value;
+          const description = document.getElementById("repDesc").value;
+          const latitude = parseFloat(document.getElementById("repLat").value);
+          const longitude = parseFloat(document.getElementById("repLng").value);
+          const fileInput = document.getElementById("repImage");
+          let imageUrl = null;
+
+          try {
+            if (fileInput.files.length > 0) {
+              const file = fileInput.files[0];
+              const fileExt = file.name.split(".").pop();
+              const fileName = `${Date.now()}.${fileExt}`;
+              const filePath = `${session.user.id}/${fileName}`;
+
+              const { error: uploadError } = await sbClient.storage
+                .from("media")
+                .upload(filePath, file);
+
+              if (uploadError) throw uploadError;
+
+              const { data: publicData } = sbClient.storage
+                .from("media")
+                .getPublicUrl(filePath);
+              imageUrl = publicData.publicUrl;
+            }
+
+            const { error: insertError } = await sbClient
+              .from("reports")
+              .insert([
+                {
+                  user_id: session.user.id,
+                  title,
+                  description,
+                  latitude,
+                  longitude,
+                  image_url: imageUrl,
+                  source: "community",
+                  status: "pending",
+                },
+              ]);
+
+            if (insertError) throw insertError;
+
+            alert("Gửi báo cáo thành công!");
+            document.getElementById("reportForm").reset();
+            loadReports();
+          } catch (err) {
+            alert("Lỗi: " + err.message);
+          } finally {
+            btn.disabled = false;
+            btn.innerText = "Đăng báo cáo";
+          }
+        }); // 9. GPS & Xóa đường đi
+      document.getElementById("btnUseMyLoc").addEventListener("click", () => {
+        if (!navigator.geolocation)
+          return alert("Trình duyệt không hỗ trợ định vị.");
+        navigator.geolocation.getCurrentPosition(
+          (pos) => {
+            startPoint = [pos.coords.latitude, pos.coords.longitude];
+            startMarker
+              .setLatLng(startPoint)
+              .bindPopup("Vị trí của bạn")
+              .openPopup();
+            radius1km.setLatLng(startPoint);
+            map.setView(startPoint, 15);
+          },
+          () =>
+            alert(
+              "Không lấy được vị trí GPS (hãy kiểm tra quyền Location trên trình duyệt).",
+            ),
+        );
+      });
+
+      document.getElementById("btnClearRoute").addEventListener("click", () => {
+        if (routeLine) {
+          map.removeLayer(routeLine);
+          routeLine = null;
+        }
+        if (destMarker) {
+          map.removeLayer(destMarker);
+          destMarker = null;
+        }
+        document.getElementById("routeInfo").innerText = "Đã xóa đường đi.";
+      });
+
+      refreshAuthUI();
+      loadReports();
+    </script>
+  </body>
+</html>
